@@ -359,18 +359,18 @@ const DEFAULTS = {
   text:"HELLO!",
   family:"'Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei',sans-serif",
   weight:900,
-  aspect:'3:4',
-  margin:0.06,
-  gap:0.075,
-  maxFont:0.185,
+  aspect:'4:3',
+  margin:0.02,
+  gap:0.07,
+  maxFont:0.25,
   fill:0.985,
-  pitch:20,
-  gain:0.96,
-  gamma:1.00,
-  blur:12,
-  rough:0.12,
-  paper:'#f2efe6',
-  ink:'#111111',
+  pitch:5,
+  gain:0.68,
+  gamma:0.95,
+  blur:8,
+  rough:0,
+  paper:'#ffffff',
+  ink:'#0e1d81',
   seed:20260401,
 
   /* ---- 图片特效共用 ---- */
@@ -4452,6 +4452,7 @@ document.getElementById('aspects').addEventListener('click', e=>{
   if (!btn) return;
   S.aspect = btn.dataset.aspect;
   syncAspectUI();
+  renderThumbs();
   scheduleRender();
 });
 syncAspectUI();
@@ -4716,19 +4717,43 @@ function renderThumbs(){
       const cv = card.querySelector('canvas');
       if (!cv) continue;
 
+      /* 光栅海报缩略图直接渲染「生成的效果」：按当前画布比例出整幅小图 */
+      const [AW, AH] = ASPECTS[S.aspect] || ASPECTS['4:3'];
+      if (eff === 'raster'){
+        const long = 117;
+        const ratio = AW / AH;
+        const cw = ratio >= 1 ? long : Math.max(1, Math.round(long * ratio));
+        const ch = ratio >= 1 ? Math.max(1, Math.round(long / ratio)) : long;
+        if (cv.width !== cw || cv.height !== ch){ cv.width = cw; cv.height = ch; }
+      } else if (cv.width !== 88 || cv.height !== 117){
+        cv.width = 88; cv.height = 117;
+      }
+
       const W = cv.width, H = cv.height;
       const oc = cv.getContext('2d');
       oc.setTransform(1,0,0,1,0,0);
       oc.clearRect(0,0,W,H);
-      oc.fillStyle = S.paper;
-      oc.fillRect(0,0,W,H);
+      if (eff !== 'raster'){
+        oc.fillStyle = S.paper;
+        oc.fillRect(0,0,W,H);
+      }
 
       S.effect = eff;
       S.mode = eff === 'raster' ? 'text' : prevMode;
 
       try {
         if (eff === 'raster'){
-          drawBars(W, H, buildInk(W, H), oc);
+          /* 以成品尺寸渲染再高质量缩小，网点/行距/字形与主画布完全一致 */
+          const buf = thumbBuf(AW, AH);
+          const bc = buf.getContext('2d');
+          bc.setTransform(1,0,0,1,0,0);
+          bc.clearRect(0,0,AW,AH);
+          bc.fillStyle = S.paper;
+          bc.fillRect(0,0,AW,AH);
+          drawBars(AW, AH, buildInk(AW, AH), bc);
+          oc.imageSmoothingEnabled = true;
+          oc.imageSmoothingQuality = 'high';
+          oc.drawImage(buf, 0, 0, AW, AH, 0, 0, W, H);
         } else {
           /* 缩略图先用接近成品的比例渲染，再整体缩小，
              否则网点与字符在小画布上会被压成一片糊 */
@@ -4762,8 +4787,7 @@ function queueThumbs(){
   thumbTimer = setTimeout(renderThumbs, 400);
 }
 ['input','change'].forEach(evt => {
-  document.getElementById('fxSection').addEventListener(evt, queueThumbs);
-  document.getElementById('effectSeg').addEventListener(evt, queueThumbs);
+  document.querySelector('.panel-body').addEventListener(evt, queueThumbs);
 });
 
 /* ASCII 面板的所有控件由 data-key 统一绑定，此处不再重复注册 */
@@ -4841,6 +4865,7 @@ document.getElementById('presets').addEventListener('click', e=>{
   Object.assign(S, PRESETS[+b.dataset.p]);
   inputs.forEach(i => i.sync());
   boundEls.forEach(i => i.sync());
+  renderThumbs();
   scheduleRender();
 });
 
