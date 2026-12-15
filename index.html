@@ -172,10 +172,6 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:4px}
       <div class="effect-wrap">
         <div class="plabel" style="margin-top:0"><span>特效</span><i>11 种</i></div>
         <div class="effs" id="effectSeg">
-          <button type="button" class="eff on" data-effect="raster">
-            <span class="eff-thumb"><canvas width="88" height="117"></canvas></span>
-            <span>光栅海报</span>
-          </button>
           <button type="button" class="eff" data-effect="ascii">
             <span class="eff-thumb"><canvas width="88" height="117"></canvas></span>
             <span>ASCII</span>
@@ -211,6 +207,10 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:4px}
           <button type="button" class="eff" data-effect="cmyk">
             <span class="eff-thumb"><canvas width="88" height="117"></canvas></span>
             <span>CMYK</span>
+          </button>
+          <button type="button" class="eff on" data-effect="raster">
+            <span class="eff-thumb"><canvas width="88" height="117"></canvas></span>
+            <span>光栅海报</span>
           </button>
           <button type="button" class="eff" data-effect="metal">
             <span class="eff-thumb"><canvas width="88" height="117"></canvas></span>
@@ -506,7 +506,7 @@ let lmShapeImage = null;   /* 液态金属「形状」上传的 SVG / 透明 PNG
 
 /* 兼容旧链接里的 a4 / p45 / square / wide 等比例参数 */
 if (!ASPECTS[S.aspect]) S.aspect = DEFAULTS.aspect;
-if (!['raster','ascii','paper','glass','dither','halftone','mosaic','shape','water','cmyk','metal'].includes(S.effect)) S.effect = 'raster';
+if (!['ascii','paper','glass','dither','halftone','mosaic','shape','water','cmyk','raster','metal'].includes(S.effect)) S.effect = 'raster';
 
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d', { alpha:false });
@@ -709,7 +709,7 @@ function drawSourceImage(c,W,H){
    ========================================================= */
 const TAU = Math.PI*2;
 
-const FX = ['raster','ascii','paper','glass','dither','halftone','mosaic','shape','water','cmyk','metal'];
+const FX = ['ascii','paper','glass','dither','halftone','mosaic','shape','water','cmyk','raster','metal'];
 const FX_NAME = {
   raster:'光栅海报', ascii:'ASCII字符', paper:'纸张',
   glass:'条纹玻璃', dither:'图像抖动', halftone:'半色调',
@@ -5544,7 +5544,8 @@ function renderThumbs(){
           const bc = buf.getContext('2d');
           bc.setTransform(1,0,0,1,0,0);
           bc.clearRect(0,0,AW,AH);
-          bc.fillStyle = S.paper;
+          /* 光栅海报缩略图固定用黑色背景 */
+          bc.fillStyle = '#000000';
           bc.fillRect(0,0,AW,AH);
           drawBars(AW, AH, buildInk(AW, AH), bc);
           oc.imageSmoothingEnabled = true;
@@ -5563,7 +5564,15 @@ function renderThumbs(){
             tc.fillStyle = S.paper;
             tc.fillRect(0, 0, W, H);
           }
-          drawEffect(tc, W, H, false);
+          /* 液态金属缩略图固定用黑色背景（不改动面板里的背景颜色参数） */
+          const mf = FXS.metal;
+          const prevBgColor = mf.lmBgColor;
+          if (eff === 'metal') mf.lmBgColor = '#000000';
+          try {
+            drawEffect(tc, W, H, false);
+          } finally {
+            if (eff === 'metal') mf.lmBgColor = prevBgColor;
+          }
           oc.drawImage(tmp, 0, 0, tw, th, 0, 0, W, H);
           REF_W = 375;
         }
