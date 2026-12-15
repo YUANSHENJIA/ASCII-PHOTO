@@ -62,6 +62,7 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#7
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:3px;background:#1a1c20;border:1px solid #2a2d33;border-radius:7px;padding:3px;margin-bottom:12px}
 .seg button{background:transparent;border:0;color:#8b909a;padding:7px 0;border-radius:5px;font-size:12px;cursor:pointer;font-family:inherit;transition:.15s}
 .seg button.on{background:#2d3138;color:#fff}
+.seg.cols3{grid-template-columns:repeat(3,1fr)}
 
 .switch{display:flex;align-items:center;justify-content:space-between;padding:9px 0;color:#8b909a;font-size:11px;gap:10px}
 .switch input{appearance:none;-webkit-appearance:none;width:34px;height:18px;background:#2b2e34;border-radius:20px;position:relative;cursor:pointer;transition:.18s;outline:none;flex:none}
@@ -164,12 +165,12 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:4px}
   <aside class="panel">
     <div class="panel-head">
       <div class="brand">ASCII字符照片 <em>ASCII PHOTO</em></div>
-      <div class="sub">输入文字或图片，生成光栅海报，或 9 种字符与像素特效。</div>
+      <div class="sub">输入文字或图片，生成光栅海报、液态金属，或 10 种字符与像素特效。</div>
     </div>
     <div class="panel-body">
 
       <div class="effect-wrap">
-        <div class="plabel" style="margin-top:0"><span>特效</span><i>10 种</i></div>
+        <div class="plabel" style="margin-top:0"><span>特效</span><i>11 种</i></div>
         <div class="effs" id="effectSeg">
           <button type="button" class="eff on" data-effect="raster">
             <span class="eff-thumb"><canvas width="88" height="117"></canvas></span>
@@ -210,6 +211,10 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:4px}
           <button type="button" class="eff" data-effect="cmyk">
             <span class="eff-thumb"><canvas width="88" height="117"></canvas></span>
             <span>CMYK</span>
+          </button>
+          <button type="button" class="eff" data-effect="metal">
+            <span class="eff-thumb"><canvas width="88" height="117"></canvas></span>
+            <span>液态金属</span>
           </button>
         </div>
       </div>
@@ -258,6 +263,32 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:4px}
           <div id="paneImage" style="display:none">
             <div class="drop" id="drop"><b>点击或拖入图片</b>亮度越暗，线条越粗</div>
             <input type="file" id="file" accept="image/*" style="display:none">
+          </div>
+        </div>
+      </details>
+
+      <details open data-effect-only="metal">
+        <summary>内容</summary>
+        <div class="group">
+          <div class="seg cols3" id="metalSeg">
+            <button type="button" data-lm-content="shape" class="on">形状</button>
+            <button type="button" data-lm-content="text">文字</button>
+            <button type="button" data-lm-content="image">图片</button>
+          </div>
+
+          <div id="lmPaneShape">
+            <div class="drop" id="lmShapeDrop"><b>点击或拖入 SVG / 透明 PNG</b>上传图形作为液态金属形状</div>
+            <input type="file" id="lmShapeFile" accept=".svg,.png,image/svg+xml,image/png" style="display:none">
+          </div>
+
+          <div id="lmPaneText" style="display:none">
+            <div class="row wide"><label>文字内容（每行一段）</label></div>
+            <textarea id="lmText" spellcheck="false"></textarea>
+          </div>
+
+          <div id="lmPaneImage" style="display:none">
+            <div class="drop" id="lmDrop"><b>点击或拖入图片</b>按轮廓或明暗生成液态金属</div>
+            <input type="file" id="lmFile" accept="image/*" style="display:none">
           </div>
         </div>
       </details>
@@ -459,6 +490,7 @@ const DEFAULTS = {
 
 const S = Object.assign({}, DEFAULTS);
 let sourceImage = null;
+let lmShapeImage = null;   /* 液态金属「形状」上传的 SVG / 透明 PNG */
 
 /* 支持用 URL 参数覆盖任意设置：?pitch=20&gamma=1.4&text=Hello */
 (function(){
@@ -474,7 +506,7 @@ let sourceImage = null;
 
 /* 兼容旧链接里的 a4 / p45 / square / wide 等比例参数 */
 if (!ASPECTS[S.aspect]) S.aspect = DEFAULTS.aspect;
-if (!['raster','ascii','paper','glass','dither','halftone','mosaic','water','cmyk'].includes(S.effect)) S.effect = 'raster';
+if (!['raster','ascii','paper','glass','dither','halftone','mosaic','shape','water','cmyk','metal'].includes(S.effect)) S.effect = 'raster';
 
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d', { alpha:false });
@@ -521,14 +553,15 @@ function render(){
   ctx.setTransform(s,0,0,canvas.height/H,0,0);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = S.paper;
+  /* 液态金属不依赖上传图片；关闭背景时用深色工作台衬底预览，导出仍保持透明 */
+  ctx.fillStyle = (S.effect === 'metal' && !FXS.metal.lmBgOn) ? '#26272c' : S.paper;
   ctx.fillRect(0,0,W,H);
 
   try {
     if (S.effect === 'raster'){
       const ink = buildInk(W,H);
       drawBars(W,H,ink);
-    } else if (!sourceImage){
+    } else if (!sourceImage && S.effect !== 'metal'){
       drawNoImage(ctx,W,H,false);
     } else {
       drawEffect(ctx,W,H,false);
@@ -676,11 +709,12 @@ function drawSourceImage(c,W,H){
    ========================================================= */
 const TAU = Math.PI*2;
 
-const FX = ['raster','ascii','paper','glass','dither','halftone','mosaic','shape','water','cmyk'];
+const FX = ['raster','ascii','paper','glass','dither','halftone','mosaic','shape','water','cmyk','metal'];
 const FX_NAME = {
   raster:'光栅海报', ascii:'ASCII字符', paper:'纸张',
   glass:'条纹玻璃', dither:'图像抖动', halftone:'半色调',
-  mosaic:'马赛克', shape:'方圆', water:'水波', cmyk:'CMYK'
+  mosaic:'马赛克', shape:'方圆', water:'水波', cmyk:'CMYK',
+  metal:'液态金属'
 };
 if (!FX.includes(S.effect)) S.effect = 'raster';
 
@@ -977,12 +1011,49 @@ const FXSPEC = {
         PCT('grainOverlay','颗粒叠加',0)
       ]}
     ]
+  },
+
+  /* ---------------- 液态金属（文字 / 矢量形状 / 图片 → 液态金属质感图片） ---------------- */
+  metal: {
+    title:'液态金属',
+    groups:[
+      { title:'金属液面', items:[
+        NUM('lmFlow','流动',0,2.5,1,0.01,'dec2'),
+        NUM('lmRipple','波纹尺度',0.2,4,1,0.01,'dec2'),
+        NUM('lmBevel','边缘隆起',0,2.5,1,0.01,'dec2'),
+        NUM('lmEnv','反射范围',0.2,3,1,0.01,'dec2'),
+        NUM('lmDisp','色散',0,3,1,0.01,'dec2'),
+        NUM('lmGloss','高光',0,3,1,0.01,'dec2'),
+        NUM('lmContrast','反差',0,2.5,1,0.01,'dec2'),
+        NUM('lmSeed','扰动种子',0,20,1,0.1,'dec1')
+      ]},
+      { title:'形状', items:[
+        ENUM('lmShape','形状',[['diamond','圆角菱形'],['circle','圆形'],['drop','水滴'],['pill','胶囊'],['star','五角星'],['custom','自定义形状']],'diamond'),
+        NUM('lmShapeSize','尺寸',0.2,0.98,0.56,0.01,'dec2'),
+        NUM('lmRotate','旋转',-180,180,45,1,'deg'),
+        NUM('lmRadius','圆角',0,0.5,0.16,0.01,'dec2')
+      ]},
+      { title:'文字', items:[
+        ENUM('lmFont','字体',[['sf','系统无衬线'],['rounded','圆体'],['serif','衬线'],['mono','等宽']],'sf'),
+        NUM('lmWeight','字重',100,1000,850,50,'int'),
+        NUM('lmFontSize','字号',8,200,120,1,'int'),
+        NUM('lmSpacing','字距',-0.3,1,-0.01,0.01,'dec2')
+      ]},
+      { title:'颜色与背景', items:[
+        COLOR('lmTint','金属色调','#ffffff'),
+        BOOL('lmBgOn','包含背景',true),
+        COLOR('lmBgColor','背景颜色','#aaaaac')
+      ]},
+      { title:'外观', items:[
+        ...APPEARANCE_ADJ
+      ]}
+    ]
   }
 };
 
 /* ---------- 每个滤镜独立的状态对象 ---------- */
 /* 着色器型滤镜补齐参考应用的「调整」页签（纸张 / 条纹玻璃 / 抖动 / 半色调 / 水波 / CMYK / 方圆） */
-for (const k of ['paper','glass','dither','halftone','water','cmyk','shape']) FXSPEC[k].groups.push(ADJ_GROUP);
+for (const k of ['paper','glass','dither','halftone','water','cmyk','shape','metal']) FXSPEC[k].groups.push(ADJ_GROUP);
 
 const FXITEM = {};
 const FXS = {};
@@ -1026,6 +1097,10 @@ for (const key in FXS){
       : String(v);
   }
 })();
+
+/* 液态金属的内容类型与文字由「内容」分组的三段开关控制，不属于参数面板 */
+FXS.metal.lmContent = 'shape';
+FXS.metal.lmText = 'HELLO!';
 
 /* ============================================================
    原版着色器滤镜
@@ -4056,6 +4131,716 @@ function drawRefCanvas(c, W, H, key, api, extra){
   c.restore();
 }
 
+/* ============================================================================
+   4. 液态金属（Liquid Metal）
+   把文字 / 矢量形状 / 上传图片栅格化为有符号距离场（SDF），在 WebGL2 着色器里
+   重建金属液面：SDF 决定圆润的金属边缘与曲面法线，液面高度场由平滑的域扭曲噪声
+   生成；法线反射一套影棚环境（亮部天光 + 深色地面），RGB 三通道按法线方向错位
+   取样，在明暗交界处产生光谱色散（黄 / 橙 / 青 / 蓝边缘）。
+   ============================================================================ */
+const LM_VS = `#version 300 es
+in vec2 aPosition;
+void main(){ gl_Position = vec4(aPosition, 0.0, 1.0); }
+`;
+
+const LM_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uSdf;      /* R: 归一化有符号距离（内正外负） */
+uniform vec2 uSdfRes;
+uniform vec2 uRes;
+uniform float uS;            /* 画幅短边像素 */
+uniform vec3 uTint;
+uniform vec3 uBg;
+uniform float uFlow;
+uniform float uRipple;
+uniform float uBevel;
+uniform float uEnv;
+uniform float uDisp;
+uniform float uGloss;
+uniform float uContrast;
+uniform float uSeed;
+out vec4 outColor;
+
+float hash21(vec2 p){
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+float vnoise(vec2 p){
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+float fbm(vec2 p){
+  float amp = 0.5, sum = 0.0;
+  mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
+  for (int i = 0; i < 3; i++){
+    sum += amp * vnoise(p);
+    p = m * p + vec2(1.7, 9.2);
+    amp *= 0.5;
+  }
+  return sum / 0.875;
+}
+
+/* 液面高度场：大尺度起伏 + 域扭曲，形成流动的金属液池 */
+float liquidH(vec2 p){
+  float f = max(uRipple, 0.05) * 1.25;
+  vec2 q = p * f + uSeed * vec2(3.17, 1.39);
+  vec2 w = vec2(fbm(q * 0.75 + vec2(1.3, 7.1)), fbm(q * 0.75 + vec2(5.2, 2.8))) - 0.25;
+  return fbm(q + w * (0.9 + 0.5 * uFlow));
+}
+
+/* 影棚环境：q 为反射方向的横向分量。
+   亮部（天光 / 柔光箱）与暗部（深色地面）在一条倾斜的地平线上切换，
+   反射方向越过地平线时就在金属表面形成液池边界、环状高光与色散 */
+vec3 env(vec2 q){
+  float t = q.y * 0.92 + q.x * 0.42 + 0.135;
+  float hi = smoothstep(-0.032, 0.032, t);
+
+  /* 亮部：冷灰天光 → 柔白，叠加两团大尺度暗烟，避免整片死白 */
+  float cloud = fbm(q * 1.15 + vec2(2.1, 0.6) + uSeed * 0.37);
+  float smoke = smoothstep(0.44, 0.72, cloud);
+  vec3 sky = mix(vec3(0.54, 0.57, 0.66), vec3(0.93, 0.94, 0.97), smoothstep(0.04, 0.98, t));
+  sky -= vec3(0.33, 0.34, 0.37) * smoke * smoothstep(1.30, 0.15, t);
+  sky += vec3(0.13) * exp(-pow((t - 0.16) / 0.06, 2.0));
+
+  /* 暗部：深靛蓝液池 + 贴近地平线的细亮环 + 液池内的二次反光带 + 深处的冷柔光 */
+  vec3 ground = mix(vec3(0.014, 0.018, 0.060), vec3(0.08, 0.09, 0.17), smoothstep(-0.90, -0.06, t));
+  float rim = exp(-pow((t + 0.145) / 0.036, 2.0));
+  ground = mix(ground, vec3(0.66, 0.69, 0.78), rim * 0.75);
+  float lobe = exp(-pow((t + 0.60) / 0.115, 2.0));
+  ground = mix(ground, vec3(0.42, 0.46, 0.57), lobe * 0.62);
+  float low = exp(-pow((t + 1.28) / 0.30, 2.0));
+  ground = mix(ground, vec3(0.26, 0.30, 0.43), low * 0.52);
+
+  return mix(ground, sky, hi);
+}
+
+void main(){
+  vec2 frag = gl_FragCoord.xy;
+  vec2 uv = vec2(frag.x / uRes.x, 1.0 - frag.y / uRes.y);
+  vec2 p = (frag - 0.5 * uRes) / uS;
+  float s = texture(uSdf, uv).r;
+  float px = 1.0 / uS;
+  if (s < -px * 4.0){ outColor = vec4(0.0); return; }
+  float inD = max(s, 0.0);
+  float cov = smoothstep(-px * 1.3, px * 1.3, s);
+
+  /* SDF 梯度（p 空间，指向内部） */
+  vec2 eUv = vec2(3.0 / uSdfRes.x, 3.0 / uSdfRes.y);
+  float sxp = texture(uSdf, uv + vec2(eUv.x, 0.0)).r - texture(uSdf, uv - vec2(eUv.x, 0.0)).r;
+  float syp = texture(uSdf, uv + vec2(0.0, eUv.y)).r - texture(uSdf, uv - vec2(0.0, eUv.y)).r;
+  vec2 gg = vec2(sxp, -syp);
+  float gl = length(gg);
+  vec2 grad = gl > 1e-7 ? gg / gl : vec2(0.0);
+
+  /* 局部笔画 / 轮廓厚度：决定边缘圆角能有多宽 */
+  float localMax = inD;
+  for (int i = 1; i <= 4; i++){
+    float dist = float(i) * 0.005;
+    vec2 offUv = grad * dist * vec2(uS / uRes.x, -uS / uRes.y);
+    localMax = max(localMax, texture(uSdf, uv + offUv).r);
+  }
+  float bevelW = clamp(min(0.018 + 0.075 * max(uBevel, 0.0), localMax * 0.96), 0.004, 0.26);
+  float u = clamp(inD / bevelW, 0.0, 1.0);
+  float dome = sqrt(max(1.0 - (1.0 - u) * (1.0 - u), 1e-4));
+  float edge = (1.0 - u) / max(dome, 0.16);           /* 边缘处法线向外急转 */
+
+  /* 液面高度梯度（数值差分） */
+  float e = 0.0035;
+  float h0 = liquidH(p);
+  vec2 gL = vec2(liquidH(p + vec2(e, 0.0)) - h0, liquidH(p + vec2(0.0, e)) - h0) / e;
+
+  /* 法线：金属边缘圆角 + 整块金属的宏观鼓面 + 液面起伏 */
+  vec2 nxy = -grad * (edge * 0.16 * max(uBevel, 0.0))
+           + p * (0.95 * uBevel)
+           - gL * (0.075 * uFlow);
+  vec3 N = normalize(vec3(nxy, 1.0));
+
+  /* 反射方向：R.xy = 2*N.z*N.xy；三通道沿法线方向错位，形成色散。
+     色散只在与地平线 / 二次反光带相交处（环境变化最陡）才明显，液池深处保持干净蓝灰 */
+  vec2 q = N.xy * (2.0 * N.z * uEnv * 1.45);
+  float tq = q.y * 0.92 + q.x * 0.42 + 0.135;
+  float dispMask = 0.025 + 0.30 * exp(-pow(tq / 0.22, 2.0));
+  vec2 dd = N.xy * (uDisp * dispMask);
+  vec3 eR = env(q + dd);
+  vec3 eG = env(q);
+  vec3 eB = env(q - dd);
+  vec3 col = vec3(eR.r, eG.g, eB.b);
+
+  col = max(col, vec3(0.0));
+  float lum = dot(col, vec3(0.299, 0.587, 0.114));
+  col += vec3(0.92, 0.96, 1.0) * (uGloss * 0.22 * smoothstep(0.86, 1.0, lum));
+  col = (col - 0.5) * max(uContrast, 0.0) + 0.5;
+  col = clamp(col, 0.0, 1.0) * uTint;
+
+  outColor = vec4(col, cov);
+}
+`;
+
+/* ---------- 欧氏距离变换（Felzenszwalb & Huttenlocher，O(w·h)） ---------- */
+function lmEdt1d(f, d, v, z, n){
+  let k = 0;
+  v[0] = 0; z[0] = -1e30; z[1] = 1e30;
+  for (let q = 1; q < n; q++){
+    let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    while (s <= z[k]){
+      k--;
+      s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    }
+    k++;
+    v[k] = q; z[k] = s; z[k + 1] = 1e30;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++){
+    while (z[k + 1] < q) k++;
+    const r = v[k];
+    d[q] = (q - r) * (q - r) + f[r];
+  }
+}
+function lmEdt(b, w, h, out){
+  const fn = Math.max(w, h);
+  const f = new Float64Array(fn), d = new Float64Array(fn), z = new Float64Array(fn + 1), v = new Int32Array(fn);
+  const g = new Float32Array(w * h);
+  for (let y = 0; y < h; y++){
+    const off = y * w;
+    for (let x = 0; x < w; x++) f[x] = b[off + x];
+    lmEdt1d(f, d, v, z, w);
+    for (let x = 0; x < w; x++) g[off + x] = d[x];
+  }
+  for (let x = 0; x < w; x++){
+    for (let y = 0; y < h; y++) f[y] = g[y * w + x];
+    lmEdt1d(f, d, v, z, h);
+    for (let y = 0; y < h; y++) out[y * w + x] = d[y];
+  }
+}
+
+/* ---------- 字体与颜色小工具 ---------- */
+const LM_FONTS = {
+  sf: "'Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei',sans-serif",
+  rounded: "'Arial Rounded MT Bold','Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei',sans-serif",
+  serif: "Georgia,'Times New Roman','Songti SC','SimSun',serif",
+  mono: "'SF Mono',Consolas,'Courier New',monospace"
+};
+function lmParseColor(hex){
+  const s = String(hex || '#ffffff').replace('#', '').trim();
+  let r = 255, g = 255, b = 255;
+  if (s.length === 3){
+    r = parseInt(s[0] + s[0], 16) || 0;
+    g = parseInt(s[1] + s[1], 16) || 0;
+    b = parseInt(s[2] + s[2], 16) || 0;
+  } else if (s.length >= 6){
+    r = parseInt(s.slice(0, 2), 16) || 0;
+    g = parseInt(s.slice(2, 4), 16) || 0;
+    b = parseInt(s.slice(4, 6), 16) || 0;
+  }
+  return [r / 255, g / 255, b / 255];
+}
+function lmImgSize(im){ return { width: im.naturalWidth || im.width || 1, height: im.naturalHeight || im.height || 1 }; }
+
+/* ---------- 液态金属渲染器（WebGL2，SDF 纹理 + 单通道片元着色） ---------- */
+const LMG = (function(){
+  const MAX_SDF = 2000;
+  let cv = null, gl = null, inited = false, failed = false;
+  let prog = null, quad = null;
+  const loc = {};
+  const cache = new Map();
+  const imgIds = new WeakMap();
+  let imgSeq = 1;
+
+  function sourceKey(sourceImage){
+    if (!sourceImage) return '';
+    let id = imgIds.get(sourceImage);
+    if (!id){ id = imgSeq++; imgIds.set(sourceImage, id); }
+    return 'img' + id;
+  }
+
+  function compile(type, src){
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
+      const msg = gl.getShaderInfoLog(sh);
+      gl.deleteShader(sh);
+      throw new Error(msg || 'shader compile failed');
+    }
+    return sh;
+  }
+
+  function init(){
+    if (inited) return !failed;
+    inited = true;
+    try {
+      cv = document.createElement('canvas');
+      gl = cv.getContext('webgl2', { alpha:true, premultipliedAlpha:false, antialias:false, preserveDrawingBuffer:true, depth:false, stencil:false });
+      if (!gl){ failed = true; return false; }
+      const vs = compile(gl.VERTEX_SHADER, LM_VS);
+      const fs = compile(gl.FRAGMENT_SHADER, LM_FS);
+      prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.bindAttribLocation(prog, 0, 'aPosition');
+      gl.linkProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link failed');
+      for (const n of ['uSdf','uSdfRes','uRes','uS','uTint','uBg','uFlow','uRipple','uBevel','uEnv','uDisp','uGloss','uContrast','uSeed']){
+        loc[n] = gl.getUniformLocation(prog, n);
+      }
+      quad = gl.createVertexArray();
+      gl.bindVertexArray(quad);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+    } catch (err){
+      console.warn('[液态金属] WebGL 初始化失败', err);
+      failed = true;
+    }
+    return !failed;
+  }
+
+  /* 覆盖度 → RG16F 纹理（R: 归一化有符号距离，内正外负） */
+  function makeTex(cov, sw, sh){
+    const n = sw * sh;
+    const INF = 1e12;
+    const bIn = new Float32Array(n), bOut = new Float32Array(n);
+    for (let i = 0; i < n; i++){
+      const on = cov[i] > 0.5;
+      bIn[i] = on ? INF : 0;
+      bOut[i] = on ? 0 : INF;
+    }
+    const dIn = new Float32Array(n), dOut = new Float32Array(n);
+    lmEdt(bIn, sw, sh, dIn);
+    lmEdt(bOut, sw, sh, dOut);
+    const S = Math.min(sw, sh);
+    const arr = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++){
+      const on = cov[i] > 0.5;
+      const dist = on ? Math.sqrt(dIn[i]) - 0.5 : -(Math.sqrt(dOut[i]) - 0.5);
+      arr[i * 2] = dist / S;
+      arr[i * 2 + 1] = 0;
+    }
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, sw, sh, 0, gl.RG, gl.FLOAT, arr);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return { tex, w: sw, h: sh };
+  }
+
+  /* 文字 → 覆盖度（居中排版，支持多行） */
+  function rasterText(text, f, W, H, sw, sh){
+    const designH = 480, designW = designH * W / H;
+    const dprS = sw / designW;
+    const fontSize = clamp(f.lmFontSize, 8, 400);
+    const weight = Math.round(clamp(f.lmWeight, 100, 1000));
+    const family = LM_FONTS[f.lmFont] || LM_FONTS.sf;
+    const spacing = clamp(f.lmSpacing, -0.3, 1) * fontSize;
+    const lines = String(text || '').split('\n').map(s => s.trim()).filter(Boolean);
+    const n = sw * sh;
+    const cov = new Float32Array(n);
+    if (!lines.length) return cov;
+
+    const probe = document.createElement('canvas').getContext('2d');
+    probe.font = `${weight} ${fontSize}px ${family}`;
+    probe.letterSpacing = `${spacing}px`;
+    let maxW = 0;
+    for (const l of lines){
+      const w = probe.measureText(l).width;
+      if (w > maxW) maxW = w;
+    }
+    const lh = fontSize * 1.08;
+    const blockH = lh * (lines.length - 1) + fontSize * 0.94;
+    const availW = designW * 0.86, availH = designH * 0.72;
+    const fit = Math.min(1, availW / Math.max(maxW, 1), availH / Math.max(blockH, 1));
+
+    const cvs = document.createElement('canvas');
+    cvs.width = sw; cvs.height = sh;
+    const c = cvs.getContext('2d', { willReadFrequently:true });
+    c.setTransform(dprS, 0, 0, dprS, sw / 2, sh / 2);
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
+    c.font = `${weight} ${fontSize * fit}px ${family}`;
+    c.letterSpacing = `${spacing * fit}px`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillStyle = '#ffffff';
+    const lhf = lh * fit;
+    const top = -lhf * (lines.length - 1) / 2;
+    for (let i = 0; i < lines.length; i++){
+      c.fillText(lines[i], 0, top + i * lhf);
+    }
+    const d = c.getImageData(0, 0, sw, sh).data;
+    const inv = 1 / 255;
+    for (let i = 0; i < n; i++) cov[i] = d[i * 4 + 3] * inv;
+    return cov;
+  }
+
+  /* 矢量形状 → 路径（以原点为中心，size 为外接尺寸） */
+  function shapePath(c, shape, size, radius){
+    const r = size / 2;
+    if (shape === 'circle'){
+      c.beginPath();
+      c.arc(0, 0, r * 0.94, 0, Math.PI * 2);
+      return;
+    }
+    if (shape === 'drop'){
+      c.beginPath();
+      c.moveTo(0, -r * 0.98);
+      c.bezierCurveTo(r * 0.30, -r * 0.52, r * 0.80, -r * 0.12, r * 0.80, r * 0.26);
+      c.bezierCurveTo(r * 0.80, r * 0.66, r * 0.43, r * 0.92, 0, r * 0.92);
+      c.bezierCurveTo(-r * 0.43, r * 0.92, -r * 0.80, r * 0.66, -r * 0.80, r * 0.26);
+      c.bezierCurveTo(-r * 0.80, -r * 0.12, -r * 0.30, -r * 0.52, 0, -r * 0.98);
+      c.closePath();
+      return;
+    }
+    if (shape === 'pill'){
+      const w = size * 0.96, h = size * 0.56;
+      c.beginPath();
+      c.roundRect(-w / 2, -h / 2, w, h, h / 2);
+      return;
+    }
+    if (shape === 'star'){
+      c.beginPath();
+      for (let i = 0; i < 10; i++){
+        const a = -Math.PI / 2 + i * Math.PI / 5;
+        const rr = (i % 2 === 0 ? 0.47 : 0.205) * size;
+        const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+        if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+      }
+      c.closePath();
+      return;
+    }
+    const side = size * 0.735;
+    const rad = clamp(radius, 0, 0.5) * side;
+    c.beginPath();
+    c.roundRect(-side / 2, -side / 2, side, side, rad);
+  }
+
+  function rasterShape(f, W, H, sw, sh){
+    const designH = 480, designW = designH * W / H;
+    const dprS = sw / designW;
+    const shape = f.lmShape || 'diamond';
+    const size = clamp(f.lmShapeSize == null ? 0.56 : f.lmShapeSize, 0.15, 0.99) * designH;
+    const deg = (f.lmRotate || 0) * Math.PI / 180;
+    const n = sw * sh;
+    const cov = new Float32Array(n);
+    const cvs = document.createElement('canvas');
+    cvs.width = sw; cvs.height = sh;
+    const c = cvs.getContext('2d', { willReadFrequently:true });
+    c.setTransform(dprS, 0, 0, dprS, sw / 2, sh / 2);
+    c.rotate(deg);
+    c.fillStyle = '#ffffff';
+    shapePath(c, shape, size, f.lmRadius == null ? 0.16 : f.lmRadius);
+    c.fill();
+    if (shape === 'star'){
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = size * 0.05;
+      c.lineJoin = 'round';
+      c.stroke();
+    }
+    const d = c.getImageData(0, 0, sw, sh).data;
+    const inv = 1 / 255;
+    for (let i = 0; i < n; i++) cov[i] = d[i * 4 + 3] * inv;
+    return cov;
+  }
+
+  /* 上传图片 → 形状掩膜（透明图用 alpha，不透明图用亮度墨度） */
+  function rasterImage(sourceImage, W, H, sw, sh){
+    const ims = lmImgSize(sourceImage);
+    const designH = 480, designW = designH * W / H;
+    const dprS = sw / designW;
+    const fit = Math.min(designW * 0.82 / Math.max(1, ims.width), designH * 0.72 / Math.max(1, ims.height)) * dprS;
+    const w = Math.max(1, Math.min(sw, Math.round(ims.width * fit)));
+    const h = Math.max(1, Math.min(sh, Math.round(ims.height * fit)));
+    const cvs = document.createElement('canvas');
+    cvs.width = w; cvs.height = h;
+    const c = cvs.getContext('2d', { willReadFrequently:true });
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
+    const k = Math.min(1, 1800 / Math.max(ims.width, ims.height));
+    if (k < 1){
+      const tmp = document.createElement('canvas');
+      tmp.width = Math.max(1, Math.round(ims.width * k));
+      tmp.height = Math.max(1, Math.round(ims.height * k));
+      tmp.getContext('2d').drawImage(sourceImage, 0, 0, tmp.width, tmp.height);
+      c.drawImage(tmp, 0, 0, w, h);
+    } else {
+      c.drawImage(sourceImage, 0, 0, w, h);
+    }
+    const d = c.getImageData(0, 0, w, h).data;
+    let semi = 0, count = 0;
+    for (let i = 3; i < d.length; i += 4 * 37){ count++; if (d[i] < 200) semi++; }
+    const useAlpha = semi > Math.max(2, count * 0.02);
+    const cov = new Float32Array(sw * sh);
+    const x0 = Math.round((sw - w) / 2), y0 = Math.round((sh - h) / 2);
+    for (let y = 0; y < h; y++){
+      const dy = y + y0;
+      if (dy < 0 || dy >= sh) continue;
+      const ro = y * w;
+      for (let x = 0; x < w; x++){
+        const dx = x + x0;
+        if (dx < 0 || dx >= sw) continue;
+        const p = (ro + x) * 4;
+        let a;
+        if (useAlpha){
+          a = d[p + 3] / 255;
+        } else {
+          const lum = (0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]) / 255;
+          a = clamp((0.94 - lum) / 0.72, 0, 1);
+        }
+        cov[dy * sw + dx] = a;
+      }
+    }
+    return cov;
+  }
+
+  /* 上传 SVG / 透明 PNG → 自定义形状掩膜（透明底用 alpha，不透明图用亮度墨度） */
+  function rasterCustomShape(shapeImg, f, W, H, sw, sh){
+    const ims = lmImgSize(shapeImg);
+    const designH = 480, designW = designH * W / H;
+    const dprS = sw / designW;
+    const size = clamp(f.lmShapeSize == null ? 0.56 : f.lmShapeSize, 0.15, 0.99);
+    const boxH = designH * (0.18 + 0.76 * size);
+    const boxW = designW * (0.24 + 0.72 * size);
+    const deg = (f.lmRotate || 0) * Math.PI / 180;
+    /* 旋转后的外接框也不超出画布，避免大尺寸 + 旋转时被裁掉 */
+    const ca = Math.abs(Math.cos(deg)), sa = Math.abs(Math.sin(deg));
+    const fit = Math.min(
+      boxW / Math.max(1, ims.width),
+      boxH / Math.max(1, ims.height),
+      designW * 0.94 / Math.max(1e-3, ims.width * ca + ims.height * sa),
+      designH * 0.94 / Math.max(1e-3, ims.width * sa + ims.height * ca)
+    );
+    const n = sw * sh;
+    const cov = new Float32Array(n);
+
+    /* 先单独判断源图自身是否带透明背景（在与图形等大的小画布上采样，
+       避免整幅画布的空白区域被误判为透明图） */
+    const det = document.createElement('canvas');
+    const dk = Math.min(1, 256 / Math.max(1, ims.width, ims.height));
+    det.width = Math.max(1, Math.round(ims.width * dk));
+    det.height = Math.max(1, Math.round(ims.height * dk));
+    const dc = det.getContext('2d', { willReadFrequently:true });
+    dc.imageSmoothingEnabled = true;
+    dc.imageSmoothingQuality = 'high';
+    dc.drawImage(shapeImg, 0, 0, det.width, det.height);
+    const dd = dc.getImageData(0, 0, det.width, det.height).data;
+    let semi = 0, count = 0;
+    for (let i = 3; i < dd.length; i += 4 * 13){ count++; if (dd[i] < 200) semi++; }
+    const useAlpha = semi > Math.max(2, count * 0.02);
+
+    /* 目标像素尺寸；源图过大时先缩小，SVG 在加载前已按高分辨率重新设定宽高 */
+    const dw = Math.max(1, Math.round(ims.width * fit * dprS));
+    const dh = Math.max(1, Math.round(ims.height * fit * dprS));
+    let src = shapeImg;
+    const k = Math.min(1, 1800 / Math.max(ims.width, ims.height));
+    if (k < 1){
+      const tmp = document.createElement('canvas');
+      tmp.width = Math.max(1, Math.round(ims.width * k));
+      tmp.height = Math.max(1, Math.round(ims.height * k));
+      const tc = tmp.getContext('2d');
+      tc.imageSmoothingEnabled = true;
+      tc.imageSmoothingQuality = 'high';
+      tc.drawImage(shapeImg, 0, 0, tmp.width, tmp.height);
+      src = tmp;
+    }
+    const cvs = document.createElement('canvas');
+    cvs.width = sw; cvs.height = sh;
+    const c = cvs.getContext('2d', { willReadFrequently:true });
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
+    c.setTransform(dprS, 0, 0, dprS, sw / 2, sh / 2);
+    c.rotate(deg);
+    c.drawImage(src, -dw / (2 * dprS), -dh / (2 * dprS), dw / dprS, dh / dprS);
+
+    const d = c.getImageData(0, 0, sw, sh).data;
+    if (useAlpha){
+      for (let i = 0; i < n; i++) cov[i] = d[i * 4 + 3] / 255;
+    } else {
+      const inv = 1 / 255;
+      for (let i = 0; i < n; i++){
+        const p = i * 4;
+        /* 不透明图：只取图形落在画布内的部分，图形之外视为空白 */
+        if (d[p + 3] === 0) continue;
+        const lum = (0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]) * inv;
+        cov[i] = clamp((0.94 - lum) / 0.72, 0, 1);
+      }
+    }
+    return cov;
+  }
+
+  function draw(f, text, pw, ph, W, H, sourceImage, shapeImage){
+    if (!init()) return null;
+    const content = f.lmContent || 'shape';
+    const useImg = content === 'image' && !!sourceImage;
+    const useCustom = content === 'shape' && f.lmShape === 'custom' && !!shapeImage;
+    const useShape = content === 'shape' && !useCustom;
+    const sKey = useImg ? sourceKey(sourceImage) : '';
+    const cKey = useCustom ? sourceKey(shapeImage) : '';
+    const rkey = useImg
+      ? [sKey, Math.round(W / H * 1000), pw, ph].join('|')
+      : useCustom
+        ? ['c', cKey, clamp(f.lmShapeSize == null ? 0.56 : f.lmShapeSize, 0.15, 0.99),
+           Math.round((f.lmRotate || 0) * 100), Math.round(W / H * 1000), pw, ph].join('|')
+        : useShape
+          ? ['s', f.lmShape, clamp(f.lmShapeSize == null ? 0.56 : f.lmShapeSize, 0.15, 0.99),
+             Math.round((f.lmRotate || 0) * 100), clamp(f.lmRadius == null ? 0.16 : f.lmRadius, 0, 0.5),
+             Math.round(W / H * 1000), pw, ph].join('|')
+          : ['t', text, f.lmFont, Math.round(clamp(f.lmWeight, 100, 1000)),
+             clamp(f.lmFontSize, 8, 400), clamp(f.lmSpacing, -0.3, 1),
+             Math.round(W / H * 1000), pw, ph].join('|');
+
+    let entry = cache.get(rkey);
+    if (!entry){
+      const scale = Math.max(Math.min(2, MAX_SDF / Math.max(pw, ph)), Math.min(1, 260 / pw));
+      const sw = Math.max(2, Math.round(pw * scale));
+      const sh = Math.max(2, Math.round(ph * scale));
+      let cov;
+      if (useImg) cov = rasterImage(sourceImage, W, H, sw, sh);
+      else if (useCustom) cov = rasterCustomShape(shapeImage, f, W, H, sw, sh);
+      else if (useShape) cov = rasterShape(f, W, H, sw, sh);
+      else cov = rasterText(text, f, W, H, sw, sh);
+      entry = makeTex(cov, sw, sh);
+      cache.set(rkey, entry);
+      while (cache.size > 4){
+        const k0 = cache.keys().next().value;
+        const old = cache.get(k0);
+        if (old && old.tex) gl.deleteTexture(old.tex);
+        cache.delete(k0);
+      }
+    }
+
+    if (cv.width !== pw || cv.height !== ph){ cv.width = pw; cv.height = ph; }
+    gl.viewport(0, 0, pw, ph);
+    gl.disable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(prog);
+    gl.bindVertexArray(quad);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+    gl.uniform1i(loc.uSdf, 0);
+    gl.uniform2f(loc.uSdfRes, entry.w, entry.h);
+    gl.uniform2f(loc.uRes, pw, ph);
+    gl.uniform1f(loc.uS, Math.min(pw, ph));
+
+    const ti = lmParseColor(f.lmTint || '#ffffff');
+    const bg = f.lmBgOn ? lmParseColor(f.lmBgColor || '#aaaaac') : [0.043, 0.047, 0.067];
+    gl.uniform3f(loc.uTint, ti[0], ti[1], ti[2]);
+    gl.uniform3f(loc.uBg, bg[0], bg[1], bg[2]);
+    gl.uniform1f(loc.uFlow, f.lmFlow);
+    gl.uniform1f(loc.uRipple, f.lmRipple);
+    gl.uniform1f(loc.uBevel, f.lmBevel);
+    gl.uniform1f(loc.uEnv, f.lmEnv);
+    gl.uniform1f(loc.uDisp, f.lmDisp);
+    gl.uniform1f(loc.uGloss, f.lmGloss);
+    gl.uniform1f(loc.uContrast, f.lmContrast);
+    gl.uniform1f(loc.uSeed, f.lmSeed);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return cv;
+  }
+
+  return {
+    draw,
+    clearCache(){ for (const e of cache.values()) if (e && e.tex && gl) gl.deleteTexture(e.tex); cache.clear(); }
+  };
+})();
+
+/* ---------- 与页面管线的衔接 ---------- */
+function fxMetal(c, W, H, f, forExport){
+  /* 背景：可选把纯色底一起画进成品；关闭则输出透明背景的金属 */
+  if (f.lmBgOn){
+    c.save();
+    c.fillStyle = f.lmBgColor || '#aaaaac';
+    c.fillRect(0, 0, W, H);
+    c.restore();
+  }
+  const content = f.lmContent || 'shape';
+  const text = String(f.lmText == null ? '' : f.lmText)
+    .split('\n').map(s => s.trim()).filter(Boolean).join('\n');
+  const useImg = content === 'image' && !!sourceImage;
+  const useCustom = content === 'shape' && f.lmShape === 'custom';
+
+  if (content === 'text' && !text){
+    if (!forExport){
+      c.save();
+      c.fillStyle = 'rgba(20,22,30,.45)';
+      c.font = `500 ${Math.max(16, H * 0.026)}px system-ui,"PingFang SC","Microsoft YaHei",sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('输入文字以生成液态金属特效', W / 2, H / 2);
+      c.restore();
+    }
+    return;
+  }
+  if (useCustom && !lmShapeImage){
+    if (!forExport && W >= 200){
+      c.save();
+      c.fillStyle = 'rgba(20,22,30,.45)';
+      c.font = `500 ${Math.max(16, H * 0.026)}px system-ui,"PingFang SC","Microsoft YaHei",sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('在左侧上传 SVG / 透明 PNG 作为形状', W / 2, H / 2);
+      c.restore();
+    }
+    return;
+  }
+  if (content === 'image' && !useImg){
+    if (!forExport){
+      c.save();
+      c.fillStyle = 'rgba(20,22,30,.45)';
+      c.font = `500 ${Math.max(16, H * 0.026)}px system-ui,"PingFang SC","Microsoft YaHei",sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('上传图片以生成液态金属特效', W / 2, H / 2);
+      c.restore();
+    }
+    return;
+  }
+
+  const sc = Math.max(0.2, c.getTransform().a);
+  const lw = Math.max(2, Math.round(W * sc)), lh = Math.max(2, Math.round(H * sc));
+  const glcv = LMG.draw(f, text, lw, lh, W, H, useImg ? sourceImage : null, useCustom ? lmShapeImage : null);
+  if (!glcv){
+    if (!forExport){
+      c.save();
+      c.fillStyle = 'rgba(20,22,30,.5)';
+      c.font = `500 ${Math.max(15, H * 0.024)}px system-ui,sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('当前浏览器不支持 WebGL2', W / 2, H / 2);
+      c.restore();
+    }
+    return;
+  }
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.imageSmoothingEnabled = true;
+  c.imageSmoothingQuality = 'high';
+  if (f.lmBgOn && !forExport){
+    /* 预览时给金属体加一层很淡的落影，贴近参考页里悬浮在底板上的观感 */
+    const u = Math.min(lw, lh);
+    c.shadowColor = 'rgba(10,12,22,.22)';
+    c.shadowBlur = u * 0.016;
+    c.shadowOffsetX = u * 0.004;
+    c.shadowOffsetY = u * 0.007;
+  }
+  c.drawImage(glcv, 0, 0, lw, lh);
+  c.restore();
+}
+
 /* 比例基准：参考应用以手机屏 CSS 宽预览，这里沿用同一基准 */
 let REF_W = 375;
 
@@ -4083,6 +4868,7 @@ function renderFxInto(c,W,H,forExport){
       case 'mosaic':   drawRefCanvas(c,W,H,'mosaic',FXCANVAS.pixel); break;
       case 'shape':    fxShape(c,W,H,f,forExport); break;
       case 'cmyk':     fxCmyk(c,W,H,f,forExport); break;
+      case 'metal':    fxMetal(c,W,H,f,forExport); break;
       default: break;
     }
   } catch (err){
@@ -4091,7 +4877,7 @@ function renderFxInto(c,W,H,forExport){
 }
 
 /* ---------- 「调整」页签：着色器滤镜的像素后处理 ---------- */
-const POST_ADJ = ['paper','glass','dither','halftone','water','cmyk','shape'];
+const POST_ADJ = ['paper','glass','dither','halftone','water','cmyk','shape','metal'];
 
 function adjOf(f){
   const a = {};
@@ -4204,7 +4990,7 @@ function applyAdjust(layer, W, H, f, sc){
 
 function drawEffect(c,W,H,forExport){
   if (S.effect === 'raster'){ drawBars(W,H,buildInk(W,H),c); return; }
-  if (!sourceImage){ drawNoImage(c,W,H,forExport); return; }
+  if (!sourceImage && S.effect !== 'metal'){ drawNoImage(c,W,H,forExport); return; }
 
   const f = FXS[S.effect];
   if (!f) return;
@@ -4227,10 +5013,15 @@ function drawEffect(c,W,H,forExport){
     c.save();
     c.setTransform(1,0,0,1,0,0);
     if (k < 0.999){
-      /* 滤镜强度 / 不透明度：原图垫底，效应层按比例覆盖 */
+      /* 滤镜强度 / 不透明度：底层垫底，效应层按比例覆盖 */
       c.save();
       c.setTransform(sc, 0, 0, sc, 0, 0);
-      drawSourceImage(c, W, H);
+      if (S.effect === 'metal'){
+        /* 液态金属以「去掉金属后的背景」为底 */
+        if (f.lmBgOn){ c.fillStyle = f.lmBgColor || '#aaaaac'; c.fillRect(0, 0, W, H); }
+      } else {
+        drawSourceImage(c, W, H);
+      }
       c.restore();
     }
     c.globalAlpha = k;
@@ -4474,11 +5265,16 @@ function setEffectUI(){
   });
   const drop = document.getElementById('asciiDrop');
   if (drop && !sourceImage) drop.querySelector('b').textContent = '点击或拖入图片';
+  const pT = document.getElementById('paneText'), pI = document.getElementById('paneImage');
+  const textMode = S.mode === 'text';
+  if (pT) pT.style.display = textMode ? '' : 'none';
+  if (pI) pI.style.display = textMode ? 'none' : '';
 }
 effectSeg.addEventListener('click', e=>{
   const btn = e.target.closest('[data-effect]');
   if (!btn) return;
   S.effect = btn.dataset.effect;
+  if (S.effect === 'metal') syncMetalUI();
   setEffectUI();
   scheduleRender();
 });
@@ -4733,7 +5529,7 @@ function renderThumbs(){
       const oc = cv.getContext('2d');
       oc.setTransform(1,0,0,1,0,0);
       oc.clearRect(0,0,W,H);
-      if (eff !== 'raster'){
+      if (eff !== 'raster' && eff !== 'metal'){
         oc.fillStyle = S.paper;
         oc.fillRect(0,0,W,H);
       }
@@ -4763,8 +5559,10 @@ function renderThumbs(){
           const tmp = thumbBuf(tw, th);
           const tc = tmp.getContext('2d');
           tc.setTransform(ss, 0, 0, ss, 0, 0);
-          tc.fillStyle = S.paper;
-          tc.fillRect(0, 0, W, H);
+          if (eff !== 'metal'){
+            tc.fillStyle = S.paper;
+            tc.fillRect(0, 0, W, H);
+          }
           drawEffect(tc, W, H, false);
           oc.drawImage(tmp, 0, 0, tw, th, 0, 0, W, H);
           REF_W = 375;
@@ -4804,8 +5602,9 @@ modeSeg.addEventListener('click', e=>{
 });
 function setModeUI(){
   [...modeSeg.children].forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
-  document.getElementById('paneText').style.display  = S.mode === 'text'  ? '' : 'none';
-  document.getElementById('paneImage').style.display = S.mode === 'image' ? '' : 'none';
+  const textMode = S.mode === 'text';
+  document.getElementById('paneText').style.display  = textMode ? '' : 'none';
+  document.getElementById('paneImage').style.display = textMode ? 'none' : '';
 }
 
 /* 图片上传 */
@@ -4834,6 +5633,8 @@ function updateImageLabels(img){
   const html = `<b>已载入图片</b>${img.naturalWidth} × ${img.naturalHeight}　点击可更换`;
   drop.innerHTML = html;
   asciiDrop.innerHTML = html;
+  const lmDropEl = document.getElementById('lmDrop');
+  if (lmDropEl) lmDropEl.innerHTML = html;
 }
 
 function loadImage(file, fromAscii=false){
@@ -4844,6 +5645,7 @@ function loadImage(file, fromAscii=false){
     updateImageLabels(img);
     S.mode = 'image';
     if (fromAscii && S.effect === 'raster') S.effect = 'ascii';
+    if (S.effect === 'metal'){ FXS.metal.lmContent = 'image'; syncMetalUI(); }
     setModeUI();
     setEffectUI();
     renderThumbs();
@@ -4851,6 +5653,128 @@ function loadImage(file, fromAscii=false){
   };
   img.src = url;
 }
+
+/* ---------- 液态金属：内容类型（形状 / 文字 / 图片） ---------- */
+const metalSeg = document.getElementById('metalSeg');
+const lmTextEl = document.getElementById('lmText');
+function syncMetalUI(){
+  const f = FXS.metal;
+  if (!f || !metalSeg) return;
+  const c = f.lmContent || 'shape';
+  [...metalSeg.children].forEach(b => b.classList.toggle('on', b.dataset.lmContent === c));
+  document.getElementById('lmPaneShape').style.display = c === 'shape' ? '' : 'none';
+  document.getElementById('lmPaneText').style.display = c === 'text' ? '' : 'none';
+  document.getElementById('lmPaneImage').style.display = c === 'image' ? '' : 'none';
+  if (lmTextEl.value !== (f.lmText || '')) lmTextEl.value = f.lmText || '';
+}
+metalSeg.addEventListener('click', e=>{
+  const btn = e.target.closest('[data-lm-content]');
+  if (!btn) return;
+  FXS.metal.lmContent = btn.dataset.lmContent;
+  syncMetalUI();
+  scheduleRender();
+  queueThumbs();
+});
+lmTextEl.value = FXS.metal.lmText || '';
+lmTextEl.addEventListener('input', ()=>{
+  FXS.metal.lmText = lmTextEl.value;
+  scheduleRender();
+  queueThumbs();
+});
+bindDropZone(document.getElementById('lmDrop'), document.getElementById('lmFile'), false);
+
+/* ---------- 液态金属：形状上传（SVG / 透明底 PNG，交互与上传图片一致） ---------- */
+function setMetalShape(v){
+  FXS.metal.lmShape = v;
+  const sel = document.querySelector('[data-fx="metal"][data-k="lmShape"]');
+  if (sel) sel.value = v;
+}
+function loadShapeFile(file){
+  if (!file) return;
+  const zone = document.getElementById('lmShapeDrop');
+  const fail = ()=>{ if (zone) zone.innerHTML = '<b>无法读取该文件</b>请上传 SVG 或透明底 PNG'; };
+  const showInfo = img => {
+    const ims = lmImgSize(img);
+    if (zone) zone.innerHTML = `<b>已载入形状</b>${Math.round(ims.width)} × ${Math.round(ims.height)}　点击可更换`;
+  };
+  const start = src => {
+    const img = new Image();
+    img.onload = ()=>{
+      lmShapeImage = img;
+      setMetalShape('custom');
+      showInfo(img);
+      scheduleRender();
+      queueThumbs();
+    };
+    img.onerror = fail;
+    img.src = src;
+  };
+
+  const isSvg = /svg/i.test(file.type || '') || /\.svg$/i.test(file.name || '');
+  if (!isSvg){
+    start(URL.createObjectURL(file));
+    return;
+  }
+  /* SVG：按 viewBox 放大宽高后重新载入，保证矢量按高分辨率光栅化、边缘不糊 */
+  const rawUrl = URL.createObjectURL(file);
+  const readText = f => f.text ? f.text() : new Promise((res, rej)=>{
+    const r = new FileReader();
+    r.onload = ()=> res(r.result);
+    r.onerror = rej;
+    r.readAsText(f);
+  });
+  readText(file).then(txt=>{
+    try {
+      const doc = new DOMParser().parseFromString(txt, 'image/svg+xml');
+      const root = doc.documentElement;
+      if (!root || doc.querySelector('parsererror') || root.nodeName.toLowerCase() !== 'svg'){
+        start(rawUrl);
+        return;
+      }
+      let vb = (root.getAttribute('viewBox') || '').trim();
+      if (!vb){
+        const w0 = parseFloat(root.getAttribute('width') || '');
+        const h0 = parseFloat(root.getAttribute('height') || '');
+        if (w0 > 0 && h0 > 0){
+          vb = `0 0 ${w0} ${h0}`;
+          root.setAttribute('viewBox', vb);
+        }
+      }
+      const parts = vb.split(/[\s,]+/).map(Number);
+      const vw = parts.length === 4 && parts[2] > 0 ? parts[2] : 0;
+      const vh = parts.length === 4 && parts[3] > 0 ? parts[3] : 0;
+      if (vw > 0 && vh > 0){
+        const k = 1400 / Math.max(vw, vh);
+        root.setAttribute('width', String(Math.round(vw * k)));
+        root.setAttribute('height', String(Math.round(vh * k)));
+        const xml = new XMLSerializer().serializeToString(root);
+        URL.revokeObjectURL(rawUrl);
+        start(URL.createObjectURL(new Blob([xml], { type:'image/svg+xml' })));
+      } else {
+        start(rawUrl);
+      }
+    } catch (err){
+      start(rawUrl);
+    }
+  }).catch(()=> start(rawUrl));
+}
+(function(){
+  const zone = document.getElementById('lmShapeDrop');
+  const input = document.getElementById('lmShapeFile');
+  if (!zone || !input) return;
+  zone.addEventListener('click', ()=> input.click());
+  input.addEventListener('change', e=>{
+    const f = e.target.files && e.target.files[0];
+    if (f) loadShapeFile(f);
+    input.value = '';
+  });
+  ['dragenter','dragover'].forEach(t => zone.addEventListener(t, e=>{ e.preventDefault(); zone.classList.add('hot'); }));
+  ['dragleave','drop'].forEach(t => zone.addEventListener(t, e=>{ e.preventDefault(); zone.classList.remove('hot'); }));
+  zone.addEventListener('drop', e=>{
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) loadShapeFile(f);
+  });
+})();
 
 /* 预设 */
 const PRESETS = [
@@ -4913,7 +5837,7 @@ function makeExportCanvas(){
   const oc = out.getContext('2d');              // 默认透明背景
   oc.setTransform(OUT,0,0,OUT,0,0);
   /* 图片特效没有源图时不导出，避免读取空图报错 */
-  if (!sourceImage && S.effect !== 'raster') return out;
+  if (!sourceImage && S.effect !== 'raster' && S.effect !== 'metal') return out;
   drawEffect(oc,W,H,true);
   return out;
 }
@@ -4998,12 +5922,27 @@ document.getElementById('download').addEventListener('click', async e=>{
 
 document.getElementById('reseed').addEventListener('click', ()=>{
   S.seed = Math.floor(Math.random()*1e9);
+  /* 液态金属的随机扰动由 lmSeed 控制：同步滑块与显示值 */
+  if (S.effect === 'metal'){
+    const f = FXS.metal;
+    f.lmSeed = Math.round(Math.random() * 200) / 10;
+    const el = document.querySelector('[data-fx="metal"][data-k="lmSeed"]');
+    if (el){
+      el.value = String(f.lmSeed);
+      const out = el.closest('.row') && el.closest('.row').querySelector('.val');
+      if (out) out.textContent = f.lmSeed.toFixed(1);
+    }
+    scheduleRender();
+    queueThumbs();
+    return;
+  }
   scheduleRender();
 });
 
 /* 初始化 */
 setModeUI();
 setEffectUI();
+syncMetalUI();
 render();
 renderThumbs();
 </script>
