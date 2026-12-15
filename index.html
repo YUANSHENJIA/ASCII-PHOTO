@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>光栅海报生成器 · Raster Type Studio</title>
+<title>ASCII字符照片</title>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
@@ -163,7 +163,7 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:4px}
 <div class="app">
   <aside class="panel">
     <div class="panel-head">
-      <div class="brand">光栅海报 <em>RASTER TYPE</em></div>
+      <div class="brand">ASCII字符照片 <em>ASCII PHOTO</em></div>
       <div class="sub">输入文字或图片，生成光栅海报，或 9 种字符与像素特效。</div>
     </div>
     <div class="panel-body">
@@ -335,7 +335,7 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:4px}
 
 <script>
 /* =========================================================
-   光栅海报生成器
+   ASCII字符照片
    -----------------------------------------------------
    思路：先把「文字 / 图片」渲染成一张墨度图（0–1），
    再按固定线距逐行扫描；每一行画一条横线，
@@ -4922,7 +4922,7 @@ document.getElementById('download').addEventListener('click', async e=>{
     return;
   }
 
-  const filename = 'raster-poster-' + Date.now() + '.png';
+  const filename = 'ascii-photo-' + Date.now() + '.png';
   let handle;
 
   /* 必须先选定路径，再生成并写入 PNG，不执行任何默认目录下载。 */
