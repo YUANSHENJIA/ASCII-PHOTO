@@ -38,6 +38,11 @@ details[open] summary{color:#f0eeea}
 .row .val{text-align:right;color:#cfee5f;font-size:10.5px;font-variant-numeric:tabular-nums}
 .row.wide{grid-template-columns:1fr}
 .row.wide label{margin-bottom:6px}
+.row.colorrow.has-orig{grid-template-columns:66px minmax(0,1fr) 46px}
+.row.colorrow.has-orig .val{display:none}
+.origbtn{height:28px;border-radius:6px;background:#1a1c20;border:1px solid #2a2d33;color:#9aa0a9;font-size:10.5px;cursor:pointer;font-family:inherit;padding:0;white-space:nowrap;transition:.15s}
+.origbtn:hover{border-color:#4d535e;color:#e9e7e3}
+.origbtn.on{border-color:#cfee5f;color:#cfee5f;background:rgba(207,238,95,.08)}
 
 .aspects{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-top:2px}
 .aspect-card{background:#1a1c20;border:1px solid #2a2d33;border-radius:7px;padding:7px 2px 5px;cursor:pointer;font-family:inherit;color:#8b909a;display:flex;flex-direction:column;align-items:center;gap:5px;transition:.15s}
@@ -742,6 +747,8 @@ const PCT  = (k,label,def,min=0,max=1)=>({k,label,kind:'num',min,max,def,step:0.
 const ENUM = (k,label,opts,def)=>({k,label,kind:'enum',opts,def});
 const COLOR= (k,label,def)=>({k,label,kind:'color',def});
 const BOOL = (k,label,def)=>({k,label,kind:'bool',def});
+/* 「原色」按钮：挂在「字符颜色」色块右侧，开启后每个字符取照片对应位置的原色 */
+const SIDE_ORIG = (k='originalColors', side='charColor') => Object.assign(BOOL(k,'原色',false), { side });
 
 const CHARSET_OPTS = CHARSET_ORDER.map(v=>[v,CHARSETS[v].label]);
 /* 图像调整：ASCII 与像素艺术共用（参考应用同名同范围） */
@@ -797,6 +804,7 @@ const FXSPEC = {
         PCT('coverage','覆盖范围',0.5),
         NUM('density','密度',1,10,5,1,'int'),
         COLOR('charColor','字符颜色','#ffffff'),
+        SIDE_ORIG(),
         ...ADJ_MOVE,
         BOOL('includeBackground','包含背景',true)
       ]},
@@ -823,6 +831,7 @@ const FXSPEC = {
       ]},
       { title:'外观', items:[
         COLOR('charColor','字符颜色','#9fadbc'),
+        SIDE_ORIG(),
         ...APPEARANCE_ADJ
       ]},
       { title:'位置', collapsible:true, items:[
@@ -877,8 +886,8 @@ const FXSPEC = {
       ]},
       { title:'外观', items:[
         COLOR('charColor','字符颜色','#94ffaf'),
+        SIDE_ORIG(),
         COLOR('colorHighlight','高光色','#eaff94'),
-        BOOL('originalColors','原色',false),
         BOOL('inverted','反相',false),
         ...APPEARANCE_ADJ
       ]}
@@ -895,11 +904,11 @@ const FXSPEC = {
         NUM('size','尺寸',0,10,0.5,0.01,'dec2'),
         NUM('radius','半径',0,2,1.25,0.01,'dec2'),
         PCT('contrast','对比度',0.4),
-        BOOL('originalColors','原色',false),
         BOOL('inverted','反相',false)
       ]},
       { title:'外观', items:[
         COLOR('charColor','字符颜色','#2b2b2b'),
+        SIDE_ORIG(),
         ...APPEARANCE_ADJ,
         PCT('grainMixer','颗粒形变',0.2),
         PCT('grainOverlay','颗粒叠加',0.2),
@@ -922,6 +931,7 @@ const FXSPEC = {
       ]},
       { title:'外观', items:[
         COLOR('charColor','字符颜色','#ffffff'),
+        SIDE_ORIG(),
         ...ADJ_MOVE,
         BOOL('includeBackground','包含背景',true)
       ]},
@@ -946,7 +956,7 @@ const FXSPEC = {
       ]},
       { title:'外观', items:[
         COLOR('charColor','字符颜色','#111111'),
-        BOOL('colorMode','彩色网点',false),
+        SIDE_ORIG(),
         BOOL('includeBackground','包含背景',false),
         ...APPEARANCE_ADJ
       ]}
@@ -972,6 +982,7 @@ const FXSPEC = {
         /* 水波没有前景/背景之分：着色器只有一块底色（u_colorBack），
            这里用「字符颜色」直接控制它 */
         COLOR('colorBack','字符颜色','#909090'),
+        SIDE_ORIG('originalColors','colorBack'),
         ...APPEARANCE_ADJ
       ]}
     ]
@@ -1274,6 +1285,7 @@ uniform float u_imageAspectRatio;
 uniform float u_contrast;
 uniform float u_roughness;
 uniform float u_fiber;
+uniform bool u_originalColors;
 uniform float u_fiberSize;
 uniform float u_crumples;
 uniform float u_crumpleSize;
@@ -1529,6 +1541,11 @@ void main() {
   float frame = getUvFrame(imageUV);
   vec4 image = texture(u_image, imageUV);
   image.rgb += .6 * pow(u_contrast, .4) * (res - .7);
+  /* 原色：整张纸面按照片对应位置的原色着色，而不是用前景/背景双色 */
+  if (u_originalColors) {
+    fgColor = image.rgb;
+    bgColor = image.rgb;
+  }
 
   frame *= image.a;
 
@@ -2991,7 +3008,9 @@ const GLR = (function(){
       if (u.type === 'sampler2D'){ gl.uniform1i(loc, 1); continue; }
 
       if (u.type === 'vec4'){
-        const v = (key2 in st) ? st[key2] : def;
+        let v = (key2 in st) ? st[key2] : def;
+        /* 水波「原色」：背景不填色，只保留水波扭曲后的照片原色 */
+        if (key === 'water' && key2 === 'colorBack' && st.originalColors) v = '#00000000';
         gl.uniform4fv(loc, hex4(v));
         continue;
       }
@@ -3275,17 +3294,19 @@ function fxPaper(c,W,H,f,exp){
   const rough = 0.18 + (f.roughness||0.4)*0.55;
   const sd = f.seed*3.13;
 
-  /* 双色映射：亮部 → 背景色，暗部 → 前景色 */
-  for (let y = 0; y < L.h; y++){
-    for (let x = 0; x < L.w; x++){
-      const i = (y*L.w + x)*4;
-      let l = lum(d[i], d[i+1], d[i+2]);
-      l = (l - 0.5)*(0.7 + ct*2.4) + 0.5;
-      l = clamp(l, 0, 1);
-      const t = 1 - l;
-      d[i]   = B[0] + (A[0]-B[0])*t;
-      d[i+1] = B[1] + (A[1]-B[1])*t;
-      d[i+2] = B[2] + (A[2]-B[2])*t;
+  /* 双色映射：亮部 → 背景色，暗部 → 前景色；开启「原色」时保留照片原本的颜色 */
+  if (!f.originalColors){
+    for (let y = 0; y < L.h; y++){
+      for (let x = 0; x < L.w; x++){
+        const i = (y*L.w + x)*4;
+        let l = lum(d[i], d[i+1], d[i+2]);
+        l = (l - 0.5)*(0.7 + ct*2.4) + 0.5;
+        l = clamp(l, 0, 1);
+        const t = 1 - l;
+        d[i]   = B[0] + (A[0]-B[0])*t;
+        d[i+1] = B[1] + (A[1]-B[1])*t;
+        d[i+2] = B[2] + (A[2]-B[2])*t;
+      }
     }
   }
 
@@ -3625,8 +3646,8 @@ function fxHalftone(c,W,H,f,exp,roundness){
       }
 
       if (f.type === 'holes'){
-        /* 镂空：先铺墨底，再挖亮孔 */
-        c.fillStyle = `rgb(${inkC[0]},${inkC[1]},${inkC[2]})`;
+        /* 镂空：先铺墨底，再挖亮孔（原色模式下墨底取该格照片颜色） */
+        c.fillStyle = f.originalColors ? col : `rgb(${inkC[0]},${inkC[1]},${inkC[2]})`;
         const R = cw*0.52;
         c.beginPath(); c.arc(cx, cy, R, 0, TAU); c.fill();
         c.fillStyle = `rgb(${bgC[0]},${bgC[1]},${bgC[2]})`;
@@ -3983,7 +4004,7 @@ function fxShape(c,W,H,f,exp){
   const ca = Math.cos(ang), sa = Math.sin(ang);
   const reach = Math.sqrt(r.w*r.w + r.h*r.h)/2 + cw*2;
   const N = Math.ceil(reach*2/cw) + 2;
-  const ink = f.colorMode ? null : (f.charColor || '#111111');
+  const ink = f.originalColors ? null : (f.charColor || '#111111');
 
   for (let gy = 0; gy < N; gy++){
     for (let gx = 0; gx < N; gx++){
@@ -4042,7 +4063,7 @@ function fxShape(c,W,H,f,exp){
 const FXCANVAS = (function(){
 function xB(e,t,n,r,i,a){if(!t){e.clearRect(0,0,r,i);return}let o=_B(t,r,i,n.fit,n.safeArea),s=Math.max(40,Math.min(o.width,Math.round(o.width*.75))),c=Math.max(30,Math.round(s*(o.height/o.width))),l=fB(t,n,s,c).getContext(`2d`),u=l?l.getImageData(0,0,s,c):new ImageData(s,c);e.clearRect(0,0,r,i),n.includeBackground&&(e.save(),e.filter=uB(n),e.drawImage(t,o.x,o.y,o.width,o.height),e.filter=`none`,e.restore());let d=Math.max(1,e.canvas.width/Math.max(1,r)),f=document.createElement(`canvas`);f.width=Math.max(1,Math.round(o.width*d)),f.height=Math.max(1,Math.round(o.height*d));let p=f.getContext(`2d`);p&&(p.scale(d,d),bB(p,u,n,o.width,o.height),e.save(),e.globalAlpha=lB(n.opacity),e.globalCompositeOperation=`overlay`,n.layerBlur>0&&(e.filter=`blur(${n.layerBlur}px)`),e.drawImage(f,o.x,o.y,o.width,o.height),e.filter=`none`,e.restore())}
 function TK(e,t,n,r,i,a){if(!t){e.clearRect(0,0,r,i);return}let o=cK(n.size),s,c;n.effect===`dither-blend`||n.effect===`ascii`?(s=Math.max(40,Math.min(r,o*4)),c=Math.max(30,Math.round(i/r*s))):(s=Math.max(20,o),c=Math.max(20,Math.round(i/r*s)));let l=$G(t,n,s,c).getContext(`2d`),u=l?l.getImageData(0,0,s,c):new ImageData(s,c);if(e.clearRect(0,0,r,i),n.includeBackground){e.save(),e.filter=ZG(n);let a=rK(t,r,i,n.fit);e.drawImage(t,a.x,a.y,a.width,a.height),e.filter=`none`,e.restore()}let d=Math.max(1,e.canvas.width/Math.max(1,r)),f=document.createElement(`canvas`);f.width=Math.max(1,Math.round(r*d)),f.height=Math.max(1,Math.round(i*d));let p=f.getContext(`2d`);if(p){switch(p.scale(d,d),n.effect){case`dither-blend`:hK(p,u,n,r,i);break;case`halftone`:gK(p,u,n,r,i);break;case`dots`:_K(p,u,n,r,i);break;case`lego`:yK(p,u,n,r,i);break;case`voxel`:bK(p,u,n,r,i);break;case`mosaic`:vK(p,u,n,r,i);break;case`led`:xK(p,u,n,r,i);break;case`lattice`:SK(p,u,n,r,i);break;case`ascii`:wK(p,u,n,r,i);break}e.save(),e.globalAlpha=XG(n.opacity),e.globalCompositeOperation=`overlay`,n.layerBlur>0&&(e.filter=`blur(${n.layerBlur}px)`),e.drawImage(f,0,0,r,i),e.filter=`none`,e.restore()}}
-function bB(e,t,n,r,i){let a=n.charPreset,o=pB[a].split(``),s=cB(n.exposure),c=Math.max(4,Math.round(2+n.size*.26)),l=oB(n.colorFront);if(e.textBaseline=`middle`,e.textAlign=`center`,n.charMode===`filled`){let u=n.density,d=Math.max(c,Math.round(c*(1+(10-u)*.08))),f=n.scatter/100,p=0;for(let e=0;e<t.data.length;e+=4){let n=(t.data[e]*.299+t.data[e+1]*.587+t.data[e+2]*.114)/255;n>p&&(p=n)}p===0&&(p=1);let m=0;for(let u=d/2;u<r;u+=d,m++){let h=0;for(let g=d/2;g<i;g+=d,h++){let d=f===0?1:yB(m,h,f);if(d===0)continue;let _=Math.min(t.width-1,Math.floor(u/r*t.width)),v=(Math.min(t.height-1,Math.floor(g/i*t.height))*t.width+_)*4,y=(t.data[v]*.299+t.data[v+1]*.587+t.data[v+2]*.114)/255/p,b=o[n.charSelection===`random`?Math.floor(hB(m,h)*o.length):Math.min(o.length-1,Math.floor(y*o.length))]??` `,x=y**1.5*2,S=Math.min(255,l.r*x*s),C=Math.min(255,l.g*x*s),w=Math.min(255,l.b*x*s),T=mB(a);e.font=`${a===`japanese`?y>.5?`800`:`400`:T.weight} ${Math.max(4,Math.round(c*T.scale*(.4+y*.8)))}px ${T.family}`,e.fillStyle=`rgb(${S},${C},${w})`,e.globalAlpha=d,e.fillText(b,u,g)}}e.globalAlpha=1;return}let u=n.coverage,d=1+n.density/10*1.5,f=c,p=mB(a);e.font=`${p.weight} ${Math.max(4,c*p.scale)}px ${p.family}`,e.globalAlpha=vB(n.scatter);let m=0;for(let a=f/2;a<r;a+=f,m++){let c=0;for(let p=f/2;p<i;p+=f,c++){let f=Math.min(t.width-1,Math.floor(a/r*t.width)),h=Math.min(t.height-1,Math.floor(p/i*t.height)),g=sB(t.data[(h*t.width+f)*4],t.data[(h*t.width+f)*4+1],t.data[(h*t.width+f)*4+2])/255;if(g<1-u)continue;let _=g**(1/d),v=o[n.charSelection===`random`?Math.floor(hB(m,c)*o.length):Math.min(o.length-1,Math.floor((1-_)*o.length))]??` `,y=1+(1-g)*1.5;e.fillStyle=`rgb(${Math.min(255,l.r*s*y)},${Math.min(255,l.g*s*y)},${Math.min(255,l.b*s*y)})`,e.fillText(v,a,p)}}e.globalAlpha=1}
+function bB(e,t,n,r,i){let a=n.charPreset,o=pB[a].split(``),s=cB(n.exposure),c=Math.max(4,Math.round(2+n.size*.26)),l=oB(n.colorFront);if(e.textBaseline=`middle`,e.textAlign=`center`,n.charMode===`filled`){let u=n.density,d=Math.max(c,Math.round(c*(1+(10-u)*.08))),f=n.scatter/100,p=0;for(let e=0;e<t.data.length;e+=4){let n=(t.data[e]*.299+t.data[e+1]*.587+t.data[e+2]*.114)/255;n>p&&(p=n)}p===0&&(p=1);let m=0;for(let u=d/2;u<r;u+=d,m++){let h=0;for(let g=d/2;g<i;g+=d,h++){let d=f===0?1:yB(m,h,f);if(d===0)continue;let _=Math.min(t.width-1,Math.floor(u/r*t.width)),v=(Math.min(t.height-1,Math.floor(g/i*t.height))*t.width+_)*4,y=(t.data[v]*.299+t.data[v+1]*.587+t.data[v+2]*.114)/255/p,b=o[n.charSelection===`random`?Math.floor(hB(m,h)*o.length):Math.min(o.length-1,Math.floor(y*o.length))]??` `,x=y**1.5*2,S=Math.min(255,l.r*x*s),C=Math.min(255,l.g*x*s),w=Math.min(255,l.b*x*s);n.originalColors&&(S=Math.min(255,t.data[v]*s),C=Math.min(255,t.data[v+1]*s),w=Math.min(255,t.data[v+2]*s));T=mB(a);e.font=`${a===`japanese`?y>.5?`800`:`400`:T.weight} ${Math.max(4,Math.round(c*T.scale*(.4+y*.8)))}px ${T.family}`,e.fillStyle=`rgb(${S},${C},${w})`,e.globalAlpha=d,e.fillText(b,u,g)}}e.globalAlpha=1;return}let u=n.coverage,d=1+n.density/10*1.5,f=c,p=mB(a);e.font=`${p.weight} ${Math.max(4,c*p.scale)}px ${p.family}`,e.globalAlpha=vB(n.scatter);let m=0;for(let a=f/2;a<r;a+=f,m++){let c=0;for(let p=f/2;p<i;p+=f,c++){let f=Math.min(t.width-1,Math.floor(a/r*t.width)),h=Math.min(t.height-1,Math.floor(p/i*t.height)),g=sB(t.data[(h*t.width+f)*4],t.data[(h*t.width+f)*4+1],t.data[(h*t.width+f)*4+2])/255;if(g<1-u)continue;let _=g**(1/d),v=o[n.charSelection===`random`?Math.floor(hB(m,c)*o.length):Math.min(o.length-1,Math.floor((1-_)*o.length))]??` `,y=1+(1-g)*1.5,pi=(h*t.width+f)*4;e.fillStyle=n.originalColors?`rgb(${Math.round(Math.min(255,t.data[pi]*s))},${Math.round(Math.min(255,t.data[pi+1]*s))},${Math.round(Math.min(255,t.data[pi+2]*s))})`:`rgb(${Math.min(255,l.r*s*y)},${Math.min(255,l.g*s*y)},${Math.min(255,l.b*s*y)})`,e.fillText(v,a,p)}}e.globalAlpha=1}
 var lB=e=>Math.max(0,Math.min(1,e/100));
 function _B(e,t,n,r,i=0){let a=e.naturalWidth||e.width,o=e.naturalHeight||e.height,s=t*i/200,c=n*i/200,l=Math.max(1,t-s*2),u=Math.max(1,n-c*2),d=s,f=c;if(r===`none`)return{x:d+(l-a)/2,y:f+(u-o)/2,width:a,height:o};let p=l/u,m=a/o,h=l,g=u;return r===`cover`?m>p?h=u*m:g=l/m:m>p?g=l/m:h=u*m,{x:d+(l-h)/2,y:f+(u-g)/2,width:h,height:g}}
 function fB(e,t,n,r){let i=document.createElement(`canvas`);i.width=Math.max(1,n),i.height=Math.max(1,r);let a=i.getContext(`2d`);if(!a)return i;let o=_B(e,n,r,t.fit,t.safeArea);return a.filter=uB(t),a.drawImage(e,o.x,o.y,o.width,o.height),a.filter=`none`,dB(a,i.width,i.height,t),i}
@@ -4109,6 +4130,8 @@ function refParams(key, extra){
   q.colorFront = st.charColor || st.colorFront || '#ffffff';
   q.backgroundColor = st.colorBack || '#000000';
   q.colorBack = q.backgroundColor;
+  /* 原色：像素艺术（马赛克）沿用参考实现的规则 —— 前景色与背景色相同时逐格取照片原色 */
+  if (st.originalColors && key === 'mosaic') q.colorFront = q.colorBack;
   q.saturate = (st.saturation == null) ? 100 : st.saturation;
   if (q.coverage == null) q.coverage = 0.5;
   return q;
@@ -5377,6 +5400,18 @@ function fxRow(fx, it){
   return r;
 }
 
+function addSideToggle(row, fx, it){
+  row.classList.add('has-orig');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'origbtn';
+  btn.dataset.fx = fx;
+  btn.dataset.k = it.k;
+  btn.textContent = it.label || '原色';
+  btn.title = '原色：每个字符用照片对应位置的颜色显示';
+  row.appendChild(btn);
+}
+
 function buildFxPanels(){
   for (const key of FX){
     if (key === 'raster') continue;
@@ -5401,7 +5436,15 @@ function buildFxPanels(){
         t.textContent = gr.title;
         g.appendChild(t);
       }
-      for (const it of gr.items) host.appendChild(fxRow(key, it));
+      const sideItems = {};
+      for (const gr2 of spec.groups) for (const it of gr2.items) if (it.side) sideItems[it.side] = it;
+      for (const it of gr.items){
+        if (it.side) continue;                     /* 「原色」按钮挂在对应的色块右侧 */
+        const row = fxRow(key, it);
+        const side = it.kind === 'color' && sideItems[it.k];
+        if (side) addSideToggle(row, key, side);
+        host.appendChild(row);
+      }
     }
     fxHost.appendChild(d);
   }
@@ -5440,8 +5483,19 @@ function bindFx(){
     const commit = v => { st[k] = v; paint(); refreshConditional(fx); scheduleRender(); queueThumbs(); };
 
     if (it.kind === 'bool'){
-      el.checked = !!st[k];
-      el.addEventListener('change', ()=> commit(el.checked));
+      if (el.tagName === 'BUTTON'){
+        el.classList.toggle('on', !!st[k]);
+        el.addEventListener('click', ()=>{
+          st[k] = !st[k];
+          el.classList.toggle('on', st[k]);
+          refreshConditional(fx);
+          scheduleRender();
+          queueThumbs();
+        });
+      } else {
+        el.checked = !!st[k];
+        el.addEventListener('change', ()=> commit(el.checked));
+      }
     } else if (it.kind === 'color'){
       el.value = st[k];
       el.addEventListener('input', ()=> commit(el.value));
